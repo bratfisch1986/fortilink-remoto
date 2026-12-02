@@ -3,6 +3,9 @@ name: Prévia da tela (print)
 # Instala um instalador já gerado num Windows limpo, abre o programa e tira prints das telas,
 # para o Allan aprovar antes de publicar. Não publica nada. Os prints saem no registro (base64).
 on:
+  push:
+    branches: [senha-fixa]
+    paths: [".github/previa.py", ".github/workflows/previa.yml"]
   workflow_dispatch:
     inputs:
       geracao:
@@ -24,7 +27,7 @@ jobs:
         with:
           name: FortiLinkRemoto-windows
           path: ./saida
-          run-id: ${{ inputs.geracao }}
+          run-id: ${{ inputs.geracao || '46871861950' }}
           github-token: ${{ github.token }}
       - name: Instalar
         shell: pwsh
