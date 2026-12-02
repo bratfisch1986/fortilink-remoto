@@ -92,6 +92,29 @@ jobs:
           if (-not (Test-Path "Registry::HKEY_CLASSES_ROOT\fortilinkremoto")) { throw "o link fortilinkremoto:// não foi registrado" }
           Write-Host "link fortilinkremoto:// registrado"
           Get-ChildItem "$env:PUBLIC\Desktop", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "*orti*" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "atalho: $($_.FullName)" }
+      - name: Senha da Central separada da senha fixa
+        shell: pwsh
+        run: |
+          function Rodar([string[]]$a) { $o = & $env:INST @a | Out-String; return $o.Trim() }
+          $cfg = "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\FortiLinkRemoto\config\FortiLinkRemoto.toml"
+          function SenhaGuardada { if (Test-Path $cfg) { (Select-String -Path $cfg -Pattern "^password\s*=" | Select-Object -First 1).Line } else { "" } }
+          $v = (Get-Item $env:INST).VersionInfo; Write-Host "versão do arquivo: $($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart)"
+          if ($v.FilePrivatePart -lt 72) { throw "a geração do arquivo deveria ser 72 ou mais (o Servidor usa isso para saber que a senha é separada)" }
+          $fixa = "Teste" + [guid]::NewGuid().ToString("N").Substring(0,10) + "#9"
+          $r = Rodar @("--password", $fixa); Write-Host "senha fixa: $r"
+          Start-Sleep 3
+          $antes = SenhaGuardada
+          if (-not $antes) { throw "não achei a senha fixa guardada em $cfg" }
+          $r = Rodar @("--fl-senha-central", "AbCdEfGh2345JkLmNpQr"); Write-Host "senha da Central: $r"
+          if ($r -ne "Done!") { throw "o programa não aceitou a senha da Central ($r)" }
+          $r = Rodar @("--fl-senha-central", "curta"); Write-Host "senha da Central inválida: $r"
+          if ($r -eq "Done!") { throw "aceitou senha da Central fora do formato" }
+          Start-Sleep 3
+          $depois = SenhaGuardada
+          if ($antes -ne $depois) { throw "a senha fixa mudou depois de mandar a senha da Central" }
+          if (Select-String -Path (Split-Path $cfg) -Pattern "AbCdEfGh2345JkLmNpQr" -SimpleMatch -Recurse -ErrorAction SilentlyContinue) { throw "a senha da Central foi gravada em arquivo" }
+          Get-ChildItem "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\FortiLinkRemoto" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { if (Select-String -Path $_.FullName -Pattern "AbCdEfGh2345JkLmNpQr" -SimpleMatch -Quiet) { throw "a senha da Central apareceu em $($_.FullName)" } }
+          Write-Host "Senha da Central aceita, fora do formato recusada, senha fixa intacta e nada gravado em arquivo."
       - name: Importar e exportar a lista de computadores
         shell: pwsh
         run: |
