@@ -1,7 +1,7 @@
 name: Liberar instalador para download
 
 # Pega o instalador de uma geração já testada em Windows limpo, confere a impressão digital
-# e coloca em Releases (endereço fixo usado pela interfonia e pelo VPS). Autorizado pelo Allan em 24/11/2026.
+# e coloca em Releases (endereço fixo usado pela interfonia e pelo VPS). Autorizado pelo Allan em 24/11/2026; geração 2 (senha fixa preservada) autorizada em 02/12/2026.
 on:
   push:
     branches: [construcao]
@@ -12,9 +12,9 @@ permissions:
   actions: read
 
 env:
-  GERACAO: "45384710131"
-  ETIQUETA: "fl-1.5.3-1"
-  SHA256: "c7375b125544d57ac2d4847c72e4362c318f009ecec93eeb8b76c8b8fca328ec"
+  GERACAO: "46871861950"
+  ETIQUETA: "fl-1.5.3-2"
+  SHA256: "8188096b61ba43e062dafdc88d74adad7a4570589f083e98484ea8db647d1d9b"
 
 jobs:
   liberar:
@@ -33,5 +33,5 @@ jobs:
           echo "${SHA256}  saida/FortiLinkRemoto-1.5.3.exe" | sha256sum -c -
           gh release create "$ETIQUETA" saida/FortiLinkRemoto-1.5.3.exe \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "FortiLink Remoto 1.5.3 (FortiLink 1)" \
+            --title "FortiLink Remoto 1.5.3 (FortiLink 2: senha fixa preservada)" \
             --notes "Programa de acesso remoto da FortiLink, feito a partir do RustDesk 1.5.3 (AGPL-3.0). Não é produto oficial do RustDesk. SHA-256: ${SHA256}"
