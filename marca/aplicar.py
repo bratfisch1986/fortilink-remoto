@@ -368,6 +368,143 @@ trocar(wr, """    run_cmds(get_uninstall(kill_self, true)?, true, "uninstall")""
         "uninstall",
     )""")
 
+# 8) senha fixa preservada: a senha do acesso pela Central fica SEPARADA da senha fixa.
+#    O Servidor da interfonia manda a senha da Central com --fl-senha-central; ela fica só na memória do
+#    programa (nunca em arquivo) e vale 15 minutos para conectar. A senha fixa definida à mão não é tocada.
+ipc = "src/ipc.rs"
+trocar(ipc, """                } else if name == "unlock-pin" {
+                    Config::set_unlock_pin(&value);""", """                } else if name == "fl-senha-central" {
+                    // FortiLink Remoto: senha do acesso pela Central (separada da senha fixa, só na memória)
+                    let ok = fl_formato_senha_central(&value);
+                    if ok {
+                        *FL_SENHA_CENTRAL.lock().unwrap() = Some((value, std::time::Instant::now()));
+                    } else {
+                        updated = false;
+                    }
+                    let ack = if ok { "Y" } else { "N" }.to_owned();
+                    allow_err!(stream.send(&Data::Config((name.clone(), Some(ack)))).await);
+                } else if name == "unlock-pin" {
+                    Config::set_unlock_pin(&value);""")
+trocar(ipc, "async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {", """// FortiLink Remoto: senha do acesso pela Central, separada da senha fixa.
+lazy_static::lazy_static! {
+    static ref FL_SENHA_CENTRAL: std::sync::Mutex<Option<(String, std::time::Instant)>> =
+        std::sync::Mutex::new(None);
+}
+const FL_VALIDADE_SENHA_CENTRAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+fn fl_formato_senha_central(s: &str) -> bool {
+    s.len() >= 12 && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// Senha da Central ainda dentro dos 15 minutos (vencida = apagada).
+pub fn fl_senha_central_vigente() -> Option<String> {
+    let mut g = FL_SENHA_CENTRAL.lock().unwrap();
+    let vencida = match g.as_ref() {
+        Some((_, quando)) => quando.elapsed() >= FL_VALIDADE_SENHA_CENTRAL,
+        None => return None,
+    };
+    if vencida {
+        *g = None;
+        return None;
+    }
+    g.as_ref().map(|(s, _)| s.clone())
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn fl_definir_senha_central(v: String) -> ResultType<bool> {
+    let ms_timeout = 2_000;
+    let mut c = connect(ms_timeout, "").await?;
+    c.send_config("fl-senha-central", v).await?;
+    if let Some(Data::Config((nome, Some(r)))) = c.next_timeout(ms_timeout).await? {
+        if nome == "fl-senha-central" {
+            return Ok(r.trim() == "Y");
+        }
+    }
+    Ok(false)
+}
+
+async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {""")
+
+cn = "src/server/connection.rs"
+trocar(cn, """        false
+    }
+
+    fn is_recent_session(&mut self, tfa: bool) -> bool {""", """        // FortiLink Remoto: senha do acesso pela Central (vale 15 minutos), separada da senha fixa
+        if let Some(central) = crate::ipc::fl_senha_central_vigente() {
+            if self.validate_password_plain(&central) {
+                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
+                log::info!("FortiLink Remoto: acesso com a senha da Central");
+                return true;
+            }
+        }
+        false
+    }
+
+    fn is_recent_session(&mut self, tfa: bool) -> bool {""")
+
+trocar("src/core_main.rs", """        } else if args[0] == "--set-unlock-pin" {""", """        } else if args[0] == "--fl-senha-central" {
+            // FortiLink Remoto: senha do acesso pela Central (separada da senha fixa, vale 15 minutos)
+            if args.len() == 2 {
+                if crate::platform::is_installed() && is_root() {
+                    match crate::ipc::fl_definir_senha_central(args[1].to_owned()) {
+                        Ok(true) => println!("Done!"),
+                        Ok(false) => println!("Recusada"),
+                        Err(err) => println!("{err}"),
+                    }
+                } else {
+                    println!("Installation and administrative privileges required!");
+                }
+            }
+            return None;
+        } else if args[0] == "--set-unlock-pin" {""")
+
+# 8b) regras da senha fixa (aprovadas pelo Allan): 12+, maiúscula, minúscula, número, símbolo, sem espaços, nada óbvio
+trocar(hp, """  final rules = [
+    DigitValidationRule(),
+    UppercaseValidationRule(),
+    LowercaseValidationRule(),
+    // SpecialCharacterValidationRule(),
+    MinCharactersValidationRule(8),
+  ];""", r"""  final rules = [
+    _FlRegra('12 ou mais caracteres', (s) => s.length >= 12),
+    _FlRegra('letra maiúscula', (s) => s.contains(RegExp(r'[A-Z]'))),
+    _FlRegra('letra minúscula', (s) => s.contains(RegExp(r'[a-z]'))),
+    _FlRegra('número', (s) => s.contains(RegExp(r'[0-9]'))),
+    _FlRegra('símbolo (! @ # \$ …)', (s) => s.contains(RegExp(r'[^A-Za-z0-9\s]'))),
+    _FlRegra('sem espaços', (s) => s.isNotEmpty && !s.contains(RegExp(r'\s'))),
+    _FlRegra('nada óbvio', (s) => s.isNotEmpty && !_flObvia(s, gFFI.serverModel.serverId.text)),
+  ];""")
+trocar(hp, "void setPasswordDialog({VoidCallback? notEmptyCallback}) async {", r"""class _FlRegra {
+  final String name;
+  final bool Function(String) _teste;
+  _FlRegra(this.name, this._teste);
+  bool validate(String value) => _teste(value);
+}
+
+// senha óbvia: palavras fáceis, o número deste computador, 4 iguais ou 4 em sequência (aaaa, 1234, dcba)
+bool _flObvia(String s, String id) {
+  final b = s.toLowerCase();
+  const palavras = ['senha', 'password', 'fortilink', 'rustdesk', 'portaria', 'condominio',
+    'condomínio', 'admin', 'qwerty', 'asdf', 'interfon'];
+  if (palavras.any((p) => b.contains(p))) return true;
+  final idNum = id.replaceAll(RegExp(r'[^0-9]'), '');
+  if (idNum.length >= 6 && b.contains(idNum)) return true;
+  final c = b.codeUnits;
+  for (var i = 0; i + 3 < c.length; i++) {
+    if (c[i] == c[i + 1] && c[i] == c[i + 2] && c[i] == c[i + 3]) return true;
+    if (c[i + 1] - c[i] == 1 && c[i + 2] - c[i + 1] == 1 && c[i + 3] - c[i + 2] == 1) return true;
+    if (c[i] - c[i + 1] == 1 && c[i + 1] - c[i + 2] == 1 && c[i + 2] - c[i + 3] == 1) return true;
+  }
+  return false;
+}
+
+void setPasswordDialog({VoidCallback? notEmptyCallback}) async {""")
+
+# 8c) número de geração novo no arquivo (1.5.3.72): o Servidor da interfonia só atualiza o programa instalado
+#     quando a versão do arquivo é maior, e usa a senha separada da Central a partir desta geração.
+trocar("flutter/pubspec.yaml", "version: 1.5.3+71", "version: 1.5.3+72")
+
+
 # 4) ícones e logotipo
 img = os.path.join(aqui, "imagens")
 copias = {
