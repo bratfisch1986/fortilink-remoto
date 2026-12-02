@@ -1,0 +1,46 @@
+name: Prévia da tela (print)
+
+# Instala um instalador já gerado num Windows limpo, abre o programa e tira prints das telas,
+# para o Allan aprovar antes de publicar. Não publica nada. Os prints saem no registro (base64).
+on:
+  workflow_dispatch:
+    inputs:
+      geracao:
+        description: "Número da geração (run) que tem o instalador"
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  previa:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: FortiLinkRemoto-windows
+          path: ./saida
+          run-id: ${{ inputs.geracao }}
+          github-token: ${{ github.token }}
+      - name: Instalar
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem ./saida -Filter "FortiLinkRemoto-*.exe" | Select-Object -First 1).FullName
+          Start-Process $exe -ArgumentList "--silent-install"
+          $inst = "C:\Program Files\FortiLinkRemoto\FortiLinkRemoto.exe"
+          $fim = (Get-Date).AddMinutes(8)
+          while ((Get-Date) -lt $fim -and -not ((Get-Service FortiLinkRemoto -ErrorAction SilentlyContinue).Status -eq 'Running' -and (Test-Path $inst))) { Start-Sleep 10 }
+          & $inst --option verification-method use-permanent-password | Out-Null
+          & $inst --option approve-mode password | Out-Null
+          Get-Process | Where-Object { $_.Name -like 'FortiLink*' } | ForEach-Object { Write-Host "processo: $($_.Id) $($_.Name) $($_.MainWindowTitle)" }
+      - name: Abrir e fotografar
+        shell: pwsh
+        run: |
+          pip install pywinauto==0.6.8 pillow==10.4.0 | Out-Null
+          python .github/previa.py
+        env:
+          PYTHONIOENCODING: utf-8
