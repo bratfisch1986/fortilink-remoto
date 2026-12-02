@@ -3,6 +3,7 @@ import base64, io, os, subprocess, time
 from PIL import ImageGrab
 from pywinauto import Desktop
 from pywinauto.keyboard import send_keys
+from pywinauto import mouse
 
 INST = r"C:\Program Files\FortiLinkRemoto\FortiLinkRemoto.exe"
 
@@ -63,7 +64,7 @@ if not w:
 w.set_focus(); w.maximize(); time.sleep(3)
 foto("1-principal")
 listar(w)
-clicar(w, "alterar senha", "change password", "senha permanente")
+mouse.click(coords=(164, 297))  # lápis ao lado da senha
 time.sleep(5); w = janela(); foto("2-seguranca"); listar(w)
 clicar(w, "desbloquear", "unlock")
 time.sleep(6); w = janela(); foto("3-desbloqueado"); listar(w)
